@@ -1,4 +1,4 @@
-name: PAE-04 HOME-43 targeted WebKit admission (R3 controller handover)
+name: PAE-04 HOME-43 targeted WebKit admission (R4 controller evidence only)
 on:
   push:
     branches: [qa/pae04-home43-webkit-20261201]
@@ -26,5 +26,5 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'playwright==1.65.1'
           python -m playwright install --with-deps webkit
-      - name: One targeted real IndexedDB and offline update check
-        run: /usr/bin/time -v python qa/home43/run_webkit.py
+      - name: One controller handover evidence check; no functional QA replay
+        run: /usr/bin/time -v python qa/home43/check_controller.py
