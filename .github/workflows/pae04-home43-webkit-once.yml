@@ -1,0 +1,30 @@
+name: PAE-04 HOME-43 targeted WebKit admission (one-shot)
+on:
+  push:
+    branches: [qa/pae04-home43-webkit-20261201]
+    paths:
+      - '.github/workflows/pae04-home43-webkit-once.yml'
+permissions:
+  contents: read
+jobs:
+  home43-webkit:
+    if: github.repository == 'mastyukov-cyber/pae04-health-tracker-test' && github.ref == 'refs/heads/qa/pae04-home43-webkit-20261201'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PAE04_SYNTHETIC_ONLY: 'true'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned WebKit in disposable runner
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'playwright==1.65.1'
+          python -m playwright install --with-deps webkit
+      - name: One targeted real IndexedDB and offline update check
+        run: /usr/bin/time -v python qa/home43/run_webkit.py
