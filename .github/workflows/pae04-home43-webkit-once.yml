@@ -1,4 +1,4 @@
-name: PAE-04 HOME-43 targeted WebKit admission (one-shot)
+name: PAE-04 HOME-43 targeted WebKit admission (R3 controller handover)
 on:
   push:
     branches: [qa/pae04-home43-webkit-20261201]

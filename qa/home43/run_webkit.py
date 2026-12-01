@@ -194,10 +194,11 @@ def open_page(browser,url):
 
 def wait_cache(page,cache,appsha,offsha):
     page.wait_for_function("""async p=>{
-      if(!navigator.serviceWorker.controller)return false;
+      const controller=navigator.serviceWorker.controller;
+      if(!controller||controller.state!=='activated')return false;
       const keys=await caches.keys();if(!keys.includes(p.cache))return false;
       const r=await navigator.serviceWorker.getRegistration('./');
-      if(!r?.active||r.installing||r.waiting)return false;
+      if(!r?.active||r.installing||r.waiting||r.active!==controller)return false;
       const c=await caches.open(p.cache);
       for(const [name,expected] of [['app.js',p.app],['offline_status.js',p.off]]){
         const x=await c.match(new URL(name,location.href).href);if(!x)return false;
@@ -206,6 +207,50 @@ def wait_cache(page,cache,appsha,offsha):
       }
       return true;
     }""",arg={"cache":CACHE_PREFIX+cache,"app":appsha,"off":offsha},timeout=45000)
+def arm_handover(page):
+    return page.evaluate("""()=>{
+      const sw=navigator.serviceWorker;
+      if(!sw.controller||sw.controller.state!=='activated')throw Error('old controller not activated');
+      window.__home43BeforeController=sw.controller;
+      window.__home43ControllerChanges=0;
+      sw.addEventListener('controllerchange',()=>{window.__home43ControllerChanges++});
+      return {state:sw.controller.state,script:sw.controller.scriptURL};
+    }""")
+
+def wait_handover(page):
+    page.wait_for_function("""async()=>{
+      const sw=navigator.serviceWorker;
+      const c=sw.controller,r=await sw.getRegistration('./');
+      return !!c&&c.state==='activated'&&!!r&&r.active===c&&
+        !r.installing&&!r.waiting&&c!==window.__home43BeforeController&&
+        window.__home43ControllerChanges>0;
+    }""",timeout=45000)
+    print("HOME43_R3_CONTROLLER_HANDOVER "+json.dumps(page.evaluate("""()=>({
+      changes:window.__home43ControllerChanges,
+      oldState:window.__home43BeforeController.state,
+      currentState:navigator.serviceWorker.controller.state
+    })""")),flush=True)
+
+def diagnostic(page,errors,foreign,phase,responses):
+    try:
+        state=page.evaluate("""async()=>{
+          const sw=navigator.serviceWorker,r=await sw.getRegistration('./'),c=sw.controller;
+          return {url:location.href,readyState:document.readyState,
+            dbType:typeof db,dbOpen:typeof db!=='undefined'&&db!==null,
+            importInProgressType:typeof importInProgress,
+            controller:c?c.state:null,active:r?.active?.state??null,
+            sameController:!!c&&c===r?.active,
+            waiting:r?.waiting?.state??null,installing:r?.installing?.state??null,
+            changes:window.__home43ControllerChanges??null,
+            cacheNames:await caches.keys(),
+            status:document.getElementById('pae04-offline-status')?.textContent??null,
+            message:document.getElementById('messages')?.textContent??null,
+            appScripts:[...document.scripts].map(x=>x.getAttribute('src')).filter(x=>x&&x.includes('app.js'))};
+        }""")
+    except Exception as e:
+        state={"diagnostic_error":str(e)}
+    print("HOME43_R3_DIAGNOSTIC "+json.dumps({"phase":phase,"state":state,"page_errors":errors,"foreign":foreign,"responses":responses},ensure_ascii=False),flush=True)
+
 def main():
     assert os.environ.get("GITHUB_REPOSITORY")=="mastyukov-cyber/pae04-health-tracker-test"
     assert os.environ.get("GITHUB_REF")=="refs/heads/qa/pae04-home43-webkit-20261201"
@@ -225,19 +270,37 @@ def main():
           ctx,page,errors,foreign=open_page(browser,url)
           seed(page,BASE)
           wait_cache(page,OLD,sha(old["site/app.js"]),sha(old["site/offline_status.js"]))
-          time.sleep(1.1)
-          install({p:(target/p).read_bytes() for p in EXPECTED})
-          page.evaluate("async()=>{const r=await navigator.serviceWorker.getRegistration('./');await r.update()}")
-          wait_cache(page,NEW,EXPECTED["site/app.js"],EXPECTED["site/offline_status.js"])
-          page.reload(wait_until="domcontentloaded",timeout=30000)
-          page.wait_for_function("()=>typeof importInProgress==='boolean'&&db!==null",timeout=30000)
-          assert page.evaluate("async()=>canonical(await readBackupSnapshot())")==page.evaluate("(b)=>canonical(b)",BASE)
-          ctx.set_offline(True)
-          page.reload(wait_until="domcontentloaded",timeout=30000)
-          page.wait_for_function("()=>typeof importInProgress==='boolean'&&db!==null",timeout=30000)
-          assert page.evaluate("async()=>canonical(await readBackupSnapshot())")==page.evaluate("(b)=>canonical(b)",BASE)
-          wait_cache(page,NEW,EXPECTED["site/app.js"],EXPECTED["site/offline_status.js"])
-          assert not errors and not foreign,("browser errors or foreign requests",errors,foreign)
+          responses=[]
+          def observe(response):
+              if response.url.startswith(url) and response.url.split("?")[0].endswith(("/app.js","/offline_status.js","/sw.js")):
+                  responses.append({"path":response.url[len(url):],"status":response.status,"service_worker":response.from_service_worker})
+          page.on("response",observe)
+          phase="arm_handover"
+          try:
+            print("HOME43_R3_OLD_CONTROLLER "+json.dumps(arm_handover(page)),flush=True)
+            time.sleep(1.1)
+            install({p:(target/p).read_bytes() for p in EXPECTED})
+            phase="update"
+            page.evaluate("async()=>{const r=await navigator.serviceWorker.getRegistration('./');await r.update()}")
+            phase="controller_handover"
+            wait_handover(page)
+            phase="new_cache"
+            wait_cache(page,NEW,EXPECTED["site/app.js"],EXPECTED["site/offline_status.js"])
+            phase="online_reload"
+            page.reload(wait_until="domcontentloaded",timeout=30000)
+            page.wait_for_function("()=>typeof importInProgress==='boolean'&&db!==null",timeout=30000)
+            assert page.evaluate("async()=>canonical(await readBackupSnapshot())")==page.evaluate("(b)=>canonical(b)",BASE)
+            print("HOME43_R3_ONLINE_RELOAD_PASS",flush=True)
+            phase="offline_reload"
+            ctx.set_offline(True)
+            page.reload(wait_until="domcontentloaded",timeout=30000)
+            page.wait_for_function("()=>typeof importInProgress==='boolean'&&db!==null",timeout=30000)
+            assert page.evaluate("async()=>canonical(await readBackupSnapshot())")==page.evaluate("(b)=>canonical(b)",BASE)
+            wait_cache(page,NEW,EXPECTED["site/app.js"],EXPECTED["site/offline_status.js"])
+            assert not errors and not foreign,("browser errors or foreign requests",errors,foreign)
+          except Exception:
+            diagnostic(page,errors,foreign,phase,responses)
+            raise
           ctx.close();print("HOME43_CACHE_UPGRADE_OFFLINE_PASS",flush=True)
           for kind in ("stale","rollback","postcommit","positive"):
             ctx,page,errors,foreign=open_page(browser,url)
