@@ -1,4 +1,4 @@
-name: PAE-04 HOME-43 targeted WebKit admission (R5 unified controller witness)
+name: PAE-04 HOME-43 targeted WebKit admission (UP01 migration and restore acceptance)
 on:
   push:
     branches: [qa/pae04-home43-webkit-20261201]
@@ -26,5 +26,5 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'playwright==1.65.1'
           python -m playwright install --with-deps webkit
-      - name: One controller handover evidence check; no functional QA replay
-        run: /usr/bin/time -v python qa/home43/check_controller.py
+      - name: UP01 new WebKit storage and UI acceptance
+        run: /usr/bin/time -v python qa/up01/check_release.py
