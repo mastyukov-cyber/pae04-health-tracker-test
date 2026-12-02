@@ -1,4 +1,4 @@
-name: PAE-04 HOME-43 targeted WebKit admission (UP01 migration and restore acceptance)
+name: PAE-04 HOME-43 targeted WebKit admission (UP01 R2 remaining UI and recovery)
 on:
   push:
     branches: [qa/pae04-home43-webkit-20261201]
@@ -26,5 +26,5 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'playwright==1.65.1'
           python -m playwright install --with-deps webkit
-      - name: UP01 new WebKit storage and UI acceptance
-        run: /usr/bin/time -v python qa/up01/check_release.py
+      - name: UP01 R2 remaining scenarios only
+        run: /usr/bin/time -v python qa/up01/check_remaining.py
